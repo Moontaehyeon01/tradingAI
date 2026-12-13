@@ -86,6 +86,15 @@ function renderBoxGroup(items) {
 
 /* ---------------- 횡단면 모멘텀 ---------------- */
 
+// 하락장 롱 쉬기(전략 long_filter_btc_ma): BTC 가 N일 평균 아래면 새 롱을 잡지 않는다
+function marketFilterNote(item) {
+  if (typeof item?.long_ok !== "boolean") return "";
+  const n = item.btc_ma_days || 50;
+  const px = (v) => (typeof v === "number" ? Math.round(v).toLocaleString() : "?");
+  const detail = ` (BTC ${px(item.btc_close)} / ${n}일 평균 ${px(item.btc_ma)})`;
+  return item.long_ok ? ` · 롱 진입 허용${detail}` : ` · 하락장이라 새 롱 쉬는 중, 숏만 진입${detail}`;
+}
+
 // 변동성에 맞춘 진입 금액(전략 btc_vol_target): 시장이 거칠면 새 포지션 금액을 자동으로 줄인다
 function volScaleNote(item) {
   const sc = item?.vol_scale;
@@ -106,7 +115,8 @@ function renderXsectGroup(items) {
     .map((s) => {
       const sym = s.pair.split("/")[0];
       let status;
-      if (s.status === "long") status = '<span class="sig-badge go">롱 후보</span>';
+      if (s.status === "long" && s.long_ok === false) status = '<span class="sig-badge off">롱 쉬는 중 (하락장)</span>';
+      else if (s.status === "long") status = '<span class="sig-badge go">롱 후보</span>';
       else if (s.status === "short") status = '<span class="sig-badge go short">숏 후보</span>';
       else status = '<span class="sig-badge wait">순위 밖</span>';
       // 순위로는 후보지만 청산 후 재진입 대기 중이라 건너뛴 종목 - 다음 순위가 대신 후보가 된다
@@ -139,7 +149,8 @@ function renderXsectGroup(items) {
     `${items[0]?.bot_name ?? "Momentum"}${items[0]?.stopped ? " [정지 중 · 켜면 이 순위로 진입]" : ""}: ` +
     `${scoreName} 기준 감시 페어 ${items.length}개 중 ` +
     `상위 ${longs}개 롱 후보, 하위 ${shorts}개 숏 후보 (다음 일봉 마감 시 리밸런싱)` +
-    volScaleNote(items[0]);
+    volScaleNote(items[0]) +
+    marketFilterNote(items[0]);
   const caption = `<div class="panel-sub" style="margin:8px 0 4px">${note}</div>`;
 
   const table = `${caption}

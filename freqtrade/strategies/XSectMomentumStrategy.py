@@ -295,6 +295,17 @@ class XSectMomentumStrategy(IStrategy):
     btc_vol_window = 20
     btc_vol_min_scale = 0.25
 
+    # 하락장 롱 쉬기 (2026-12-10). BTC 어제 종가가 최근 N일(어제 포함) 종가 평균보다 낮으면
+    # 새 롱을 잡지 않는다. 숏은 평소대로. 이미 열린 롱의 보유 연장·청산 판단은 그대로다
+    # (순위는 계속 매기므로 롱 후보 목록도 그대로 계산된다 - 진입만 막는다).
+    # None 이면 끈다. 하위 클래스가 켠다(XSectRsiStrategy 가 50).
+    # 2026-12-10 백테스트(2021-03~2026-12, 19종목 RSI14, 1시간봉, 2배 + 변동성 배율):
+    #   연수익 76% -> 82%, 샤프 1.24 -> 1.19, 최대낙폭 -47% -> -44%,
+    #   최근 30일 -27% -> +28%, 최근 1년 +9% -> +248%.
+    #   대가: 상승장(2026 3분기 등)에선 롱 수익이 줄어든다. 5년 중 49% 가 "평균 아래" 기간.
+    # BTC 데이터를 못 구하면 막지 않는다(이전과 같은 동작).
+    long_filter_btc_ma: Optional[int] = None
+
     def __init__(self, config: dict) -> None:
         super().__init__(config)
         # 그날의 전체 순위(롱은 강한 순, 숏은 약한 순) - 하루 1회 확정
@@ -318,6 +329,9 @@ class XSectMomentumStrategy(IStrategy):
         self._vol_scale = 1.0
         self._btc_vol: Optional[float] = None
         self._vol_scale_saved = None
+        # 하락장 롱 쉬기: True 면 새 롱 허용
+        self._long_ok = True
+        self._long_filter_saved = None
 
     def leverage(self, pair, current_time, current_rate, proposed_leverage,
                  max_leverage, entry_tag, side, **kwargs) -> float:
@@ -357,6 +371,37 @@ class XSectMomentumStrategy(IStrategy):
                 }))
             except Exception as exc:  # noqa: BLE001
                 logger.warning("변동성 배율 파일 기록 실패: %s", exc)
+
+    def _update_long_filter(self) -> None:
+        """BTC 어제 종가 vs 최근 N일 평균으로 새 롱 허용 여부를 정한다."""
+        n = self.long_filter_btc_ma
+        if not n:
+            return
+        stake = self.config.get("stake_currency", "USDT")
+        ok, close, ma = True, None, None
+        try:
+            df, _ = self.dp.get_analyzed_dataframe(f"BTC/{stake}:{stake}", self.timeframe)
+            if df is not None and "close" in df.columns and len(df) >= n:
+                closes = df["close"].to_numpy(dtype=float)[-n:]
+                if np.all(np.isfinite(closes)):
+                    close, ma = float(closes[-1]), float(closes.mean())
+                    ok = close >= ma
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("하락장 롱 필터 계산 실패 - 롱 막지 않음: %s", exc)
+        self._long_ok = ok
+        state = (ok, None if close is None else round(close, 2), None if ma is None else round(ma, 2))
+        if state != self._long_filter_saved:
+            self._long_filter_saved = state
+            logger.info("하락장 롱 필터: %s (BTC %s, %d일 평균 %s)", "롱 허용" if ok else "새 롱 쉬는 중",
+                        "?" if close is None else f"{close:.0f}", n, "?" if ma is None else f"{ma:.0f}")
+            try:
+                path = Path(self.config["user_data_dir"]) / f"market_filter_{type(self).__name__}.json"
+                path.write_text(json.dumps({
+                    "long_ok": ok, "btc_close": state[1], "btc_ma": state[2], "ma_days": n,
+                    "updated": datetime.utcnow().isoformat() + "Z",
+                }))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("하락장 롱 필터 파일 기록 실패: %s", exc)
 
     def custom_stake_amount(self, pair: str, current_time: datetime, current_rate: float,
                             proposed_stake: float, min_stake: Optional[float], max_stake: float,
@@ -416,6 +461,7 @@ class XSectMomentumStrategy(IStrategy):
         self._tp_by_pair = self._compute_tp_by_pair()
         self._update_daily_ranking(current_time)
         self._update_vol_scale()
+        self._update_long_filter()
         # 순위는 하루 고정이지만, 재진입 대기가 풀리는 시점은 하루 중 아무 때나
         # 올 수 있어서 실제 후보는 매 루프 다시 고른다.
         k = self.top_k.value
@@ -559,7 +605,9 @@ class XSectMomentumStrategy(IStrategy):
         if not self._entries_open:
             return dataframe
         if pair in self._longs:
-            dataframe.loc[dataframe.index[-1], ["enter_long", "enter_tag"]] = (1, "xs_top")
+            # 하락장 롱 쉬기: 순위상 롱 후보여도 신호를 내지 않는다(보유 연장 판단엔 계속 쓰인다)
+            if self._long_ok:
+                dataframe.loc[dataframe.index[-1], ["enter_long", "enter_tag"]] = (1, "xs_top")
         elif pair in self._shorts:
             dataframe.loc[dataframe.index[-1], ["enter_short", "enter_tag"]] = (1, "xs_bottom")
         return dataframe
@@ -616,6 +664,9 @@ class XSectMomentumStrategy(IStrategy):
         top_k 이상이면 진입 자체를 거부한다 - 그러면 빈 슬롯은 반대쪽(아직
         top_k 미만인) 방향의 후보로만 채워져 3:3 구조가 항상 유지된다."""
         if not self._in_entry_window(current_time):
+            return False
+        if side == "long" and not self._long_ok:
+            logger.info("%s: 하락장 롱 쉬기(BTC %d일 평균 아래) - 롱 진입 안 함", pair, self.long_filter_btc_ma or 0)
             return False
         is_short_entry = side == "short"
         open_same_side = sum(

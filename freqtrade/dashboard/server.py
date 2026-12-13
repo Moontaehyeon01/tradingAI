@@ -99,7 +99,9 @@ BOTS = [
      "hold_extends_if_ranked": True, "max_hold_hard_h": 96,
      "reentry_cooldown_h": 48,
      # 변동성에 맞춘 진입 금액(2026-11-14): 전략이 하루 한 번 이 파일에 현재 배율을 남긴다
-     "vol_scale_file": "user_data/vol_scale_XSectRsiStrategy.json"},
+     "vol_scale_file": "user_data/vol_scale_XSectRsiStrategy.json",
+     # 하락장 롱 쉬기(2026-12-10): BTC 가 50일 평균 아래면 전략이 새 롱을 막고 이 파일에 남긴다
+     "market_filter_file": "user_data/market_filter_XSectRsiStrategy.json"},
     {"id": "xsectmomentum", "name": "Momentum (횡단면 모멘텀)",
      "url": "http://127.0.0.1:8087", "leverage": 2,
      # 정지하면 컨테이너까지 꺼서 서버 메모리(~200MB)를 아낀다(2026-10-17). 꺼져 있는
@@ -994,6 +996,7 @@ def fetch_signals():
 
         items = _xsect_signals(bot) if kind == "xsect_momentum" else _box_signals(bot)
         vol_scale = _read_vol_scale(bot)
+        mfilter = _read_market_filter(bot)
         for item in items:
             item["kind"] = kind
             item["stopped"] = not running
@@ -1001,9 +1004,26 @@ def fetch_signals():
             if vol_scale:
                 item["vol_scale"] = vol_scale.get("scale")
                 item["btc_vol"] = vol_scale.get("btc_vol")
+            if mfilter:
+                item["long_ok"] = mfilter["long_ok"]
+                item["btc_close"] = mfilter.get("btc_close")
+                item["btc_ma"] = mfilter.get("btc_ma")
+                item["btc_ma_days"] = mfilter.get("ma_days")
         out.extend(items)
     _signal_cache.update({"ts": now, "data": out})
     return out
+
+
+def _read_market_filter(bot: dict) -> dict | None:
+    """전략이 남긴 하락장 롱 필터 상태({"long_ok": false, "btc_close": .., "btc_ma": .., "ma_days": 50})."""
+    rel = bot.get("market_filter_file")
+    if not rel:
+        return None
+    try:
+        d = json.loads((ROOT.parent / rel).read_text())
+        return d if isinstance(d.get("long_ok"), bool) else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _read_vol_scale(bot: dict) -> dict | None:
