@@ -208,6 +208,14 @@ def _patch_onexchange_recovery() -> None:
 
 _patch_onexchange_recovery()
 
+# 텔레그램 한글 명령어(상태, 수익, 청산 131, 롱전부청산 ...) - ko_telegram.py 참고(2026-12-10)
+try:
+    import ko_telegram
+
+    ko_telegram.install()
+except Exception as _exc:  # noqa: BLE001
+    logger.warning("한글 텔레그램 명령어를 켜지 못함: %s", _exc)
+
 
 class XSectMomentumStrategy(IStrategy):
     INTERFACE_VERSION = 3
