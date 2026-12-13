@@ -37,8 +37,11 @@ from XSectMomentumStrategy import XSectMomentumStrategy
 
 class XSectRsiStrategy(XSectMomentumStrategy):
     rsi_period = 14
-    # BTC 20일 변동성이 연 60%를 넘으면 그 비율만큼 진입 금액을 줄인다(부모 클래스 주석 참고)
-    btc_vol_target = 0.60
+    # 변동성에 맞춘 진입 금액 축소는 끔(2026-12-13, 사용자 결정): 하락장 롱 쉬기만 쓰고 숏은 평소 금액(계좌/6).
+    # 다시 켜려면 0.60 (BTC 20일 변동성이 연 60%를 넘으면 그 비율만큼 축소, 부모 클래스 주석 참고).
+    # 2026-12-13 백테스트(롱 쉬기 포함): 켬 샤프 1.19 / 최대낙폭 -44% / 최악의 달 -21%,
+    #                                   끔 샤프 1.10 / 최대낙폭 -53% / 최악의 달 -24%.
+    btc_vol_target = None
     # BTC 어제 종가가 50일 평균 아래면 새 롱을 잡지 않는다(숏은 그대로, 부모 클래스 주석 참고)
     long_filter_btc_ma = 50
 

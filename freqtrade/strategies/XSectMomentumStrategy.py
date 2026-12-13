@@ -351,6 +351,13 @@ class XSectMomentumStrategy(IStrategy):
     def _update_vol_scale(self) -> None:
         """BTC 최근 변동성으로 진입 금액 배율을 정한다. 데이터가 없으면 1.0(축소 없음)."""
         if not self.btc_vol_target:
+            # 꺼져 있으면 배율 1.0. 예전에 켜져 있을 때 남긴 상태 파일은 지워 대시보드에 옛 배율이 안 뜨게 한다
+            if self._vol_scale_saved != "off":
+                self._vol_scale, self._vol_scale_saved = 1.0, "off"
+                try:
+                    (Path(self.config["user_data_dir"]) / f"vol_scale_{type(self).__name__}.json").unlink(missing_ok=True)
+                except Exception:  # noqa: BLE001
+                    pass
             return
         stake = self.config.get("stake_currency", "USDT")
         scale, vol = 1.0, None
